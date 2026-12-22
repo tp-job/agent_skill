@@ -12,6 +12,7 @@
     "./athena-erechtheion",
     "./chronos-artemis",
     "./web/clean-code-javascript",
+    "./knowledge/cross-check",
     "./knowledge/cs-course-designer",
     "./knowledge/data-analyze",
     "./web/deploy-to-vercel",
