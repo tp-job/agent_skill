@@ -33,6 +33,9 @@ jobs:
         # skill.json is left out: build-index stamps today's date into it.
         run: git diff --exit-code -- README.md .claude-plugin/plugin.json promethean-parthenon/bundled athena-erechtheion/bundled
 
+      - name: test-strategy report builder tests
+        run: python -m unittest core/test-strategy/scripts/test_build_report.py
+
       - name: hermes-olympus inventory tests
         run: python -m unittest hermes-olympus/scripts/test_inventory.py -v
 

@@ -14,7 +14,7 @@ description: >-
 license: MIT
 metadata:
   author: tp-job (enhanced by Claude)
-  version: "1.0.0"
+  version: "1.2.0"
   source: >-
     ISTQB test levels and design techniques, property-based and coverage-guided fuzzing practice,
     and the owner's hand-drawn test flow, redesigned with gates and a bounded defect loop
@@ -79,7 +79,7 @@ The full seven steps are for work where a missed bug is expensive. Pick the trac
 | **4 Integration** | Real database, real queue, real filesystem in a container; mock only what you do not own. | integration suite | [test-levels](references/test-levels.md) |
 | **5 System** | Black box against the running app: end-to-end paths, API fuzz from the schema, a load baseline, a security pass. | e2e suite, API fuzz run, perf numbers | [test-levels](references/test-levels.md) · [fuzzing](references/fuzzing.md) |
 | **6 Acceptance** | Each acceptance criterion checked by an agent playing the user; a human judges what needs taste or values. | criterion-by-criterion verdict | [ai-acceptance-testing](references/ai-acceptance-testing.md) |
-| **7 Report** | Fill the fixed table from real runs, blocking items first. | report | [report-template](references/report-template.md) |
+| **7 Report** | Fill the fixed table from real runs, blocking items first. | report | [report-template](references/report-template.md) · HTML from result files: [html-report](references/html-report.md) · coverage, OWASP Top 10, WCAG and other criteria: [standards](references/standards.md) |
 
 ---
 
