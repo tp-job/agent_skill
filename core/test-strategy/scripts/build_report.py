@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Build one self-contained HTML test report for any project. Standard library only (3.9+).
 
-    python build_report.py --init                 write test-report.json in this folder
+    python build_report.py --init                 write test-report.json and test-owasp.json here
     python build_report.py                        read it and write reports/test-report.html
     python build_report.py path/to/config.json --out report.html
 
 Reads JUnit XML, Jest/Vitest JSON and Playwright JSON for test cases, and a small
-metrics JSON for performance, load and security. Runs no tests.
+metrics JSON for performance, load and security. Judges coverage against `coverage_min`
+and always lists all ten OWASP Top 10:2025 categories. Runs no tests.
 Exit code: 0 pass, 1 fail, 2 inconclusive (a required or declared suite has no result).
 """
 import argparse
@@ -22,7 +23,16 @@ from pathlib import Path
 
 TYPES = ('unit', 'integration', 'e2e', 'performance', 'load', 'security')
 BLUE, RED, GREY = '#257de0', '#dc3c3d', '#c2c2c2'
-PASS, FAIL, NONE, OPEN = 'pass', 'fail', 'none', 'nocriterion'
+PASS, FAIL, NONE, OPEN, NA = 'pass', 'fail', 'none', 'nocriterion', 'na'
+
+# Official names and order: https://owasp.org/Top10/2025/
+OWASP = {
+    'A01': 'Broken Access Control', 'A02': 'Security Misconfiguration',
+    'A03': 'Software Supply Chain Failures', 'A04': 'Cryptographic Failures', 'A05': 'Injection',
+    'A06': 'Insecure Design', 'A07': 'Authentication Failures',
+    'A08': 'Software or Data Integrity Failures', 'A09': 'Security Logging and Alerting Failures',
+    'A10': 'Mishandling of Exceptional Conditions',
+}
 
 TEXT = {
     'th': {
@@ -35,7 +45,9 @@ TEXT = {
         'value': 'ค่าที่วัด', 'limit': 'เกณฑ์', 'n': 'ครั้ง', 'coverage': 'Coverage', 'evidence': 'หลักฐาน',
         'file': 'ไฟล์ผล', 'written': 'เขียนเมื่อ', 'failures': 'เคสที่ไม่ผ่าน', 'allcases': 'ผลของทุกเคส',
         'notfound': 'ไม่พบไฟล์ผล', 'nosuite': 'ยังไม่มีชุดทดสอบ', PASS: '✓ ผ่าน', FAIL: '✕ ไม่ผ่าน',
-        NONE: '– ไม่มีผล', OPEN: '○ ไม่มีเกณฑ์', 'inconclusive': 'ยังสรุปไม่ได้',
+        NONE: '– ไม่มีผล', OPEN: '○ ไม่มีเกณฑ์', NA: 'ไม่เกี่ยวข้อง',
+        'standard': 'มาตรฐาน', 'category': 'หมวด', 'check': 'สิ่งที่ตรวจ', 'proof': 'หลักฐาน / เหตุผล',
+        'notchecked': 'ยังไม่ได้ตรวจ', 'noproof': 'ไม่ได้ระบุหลักฐาน', 'inconclusive': 'ยังสรุปไม่ได้',
         'chart': 'ผลการทดสอบแยกตามชุด', 'unit': 'Unit test', 'integration': 'Integration test',
         'e2e': 'E2E test', 'performance': 'Performance test', 'load': 'Load test', 'security': 'Security test',
     },
@@ -49,7 +61,9 @@ TEXT = {
         'coverage': 'Coverage', 'evidence': 'Evidence', 'file': 'Result file', 'written': 'Written',
         'failures': 'Failed cases', 'allcases': 'All cases', 'notfound': 'result file not found',
         'nosuite': 'no suite declared', PASS: '✓ Pass', FAIL: '✕ Fail', NONE: '– No result',
-        OPEN: '○ No criterion', 'inconclusive': 'Inconclusive', 'chart': 'Results by suite', 'unit': 'Unit test',
+        OPEN: '○ No criterion', NA: 'Not applicable', 'standard': 'Standard', 'category': 'Category',
+        'check': 'Checked', 'proof': 'Evidence / reason', 'notchecked': 'not checked',
+        'noproof': 'no evidence given', 'inconclusive': 'Inconclusive', 'chart': 'Results by suite', 'unit': 'Unit test',
         'integration': 'Integration test', 'e2e': 'E2E test', 'performance': 'Performance test',
         'load': 'Load test', 'security': 'Security test',
     },
@@ -61,13 +75,28 @@ EXAMPLE = {
     'method': 'รันชุดทดสอบของโปรเจกต์ แล้วสร้างรายงานจากไฟล์ผล', 'environment': [], 'limits': [],
     'required': ['unit', 'integration', 'e2e'],
     'suites': [
-        {'type': 'unit', 'results': ['reports/unit*.xml'], 'coverage': 'coverage/coverage-summary.json'},
+        {'type': 'unit', 'results': ['reports/unit*.xml'], 'coverage': 'coverage/coverage-summary.json',
+         'coverage_min': {'lines': 80, 'branches': 70}},
         {'type': 'integration', 'results': ['reports/integration*.xml']},
         {'type': 'e2e', 'results': ['reports/e2e*.json']},
         {'type': 'performance', 'metrics': 'reports/performance.json'},
         {'type': 'load', 'metrics': 'reports/load.json'},
-        {'type': 'security', 'metrics': 'reports/security.json'},
+        {'type': 'security', 'metrics': 'reports/security.json', 'owasp': 'test-owasp.json'},
     ],
+}
+
+# Written by --init. Every row starts unchecked: fill in status and evidence after checking.
+OWASP_CHECKS = {
+    'A01': 'เรียก API ด้วย id ของผู้อื่น และด้วยบทบาทที่ไม่มีสิทธิ์ ต้องถูกปฏิเสธทุก route',
+    'A02': 'security header, CORS, ค่าเริ่มต้น และหน้า error ของ production ไม่เปิดเผยข้อมูลภายใน',
+    'A03': 'สแกน dependency และ image, ใช้ lockfile, ตรวจที่มาของแพ็กเกจและขั้นตอน CI',
+    'A04': 'ใช้ TLS, เก็บรหัสผ่านด้วย Argon2id หรือเทียบเท่า, ไม่มีความลับในโค้ดหรือประวัติ git',
+    'A05': 'ส่งอินพุตอันตราย (SQL, HTML/script, คำสั่ง, path) ทุกช่องทางที่รับข้อมูล',
+    'A06': 'ทำ threat model ของขั้นตอนสำคัญ และทดสอบการใช้งานผิดทาง เช่น ข้ามขั้นหรือเกินขีดจำกัด',
+    'A07': 'จำกัดการลองเข้าสู่ระบบ, token หมดอายุและเพิกถอนได้, ข้อความไม่บอกว่ามีบัญชีนี้อยู่',
+    'A08': 'ตรวจลายเซ็นหรือ checksum ของสิ่งที่ดาวน์โหลด, pin เวอร์ชันของ CI, ตรวจข้อมูลก่อน deserialize',
+    'A09': 'เหตุการณ์สำคัญถูกบันทึกและแจ้งเตือน และ log ไม่มีรหัสผ่าน token หรือข้อมูลส่วนบุคคล',
+    'A10': 'เมื่อบริการภายนอกล่ม หมดเวลา หรือข้อมูลผิดรูป ระบบปฏิเสธอย่างปลอดภัยและไม่ค้างครึ่งทาง',
 }
 
 
@@ -164,7 +193,33 @@ def read_coverage(path):
     return {k: total[k]['pct'] for k in ('lines', 'statements', 'functions', 'branches') if k in total}
 
 
+def read_owasp(path):
+    """All ten categories, always. A verdict without evidence does not count."""
+    rows = json.loads(path.read_text(encoding='utf-8-sig'))
+    for row in rows:
+        if row['id'] not in OWASP:
+            raise ValueError(f'unknown OWASP id "{row["id"]}" (use A01 to A10)')
+        if row.get('status', NONE) not in (PASS, FAIL, NONE, NA):
+            raise ValueError(f'{row["id"]}: status must be pass, fail, none or na')
+    checked = []
+    for key in OWASP:
+        for row in [x for x in rows if x['id'] == key] or [{'id': key}]:
+            status, proof = row.get('status', NONE), str(row.get('evidence') or '').strip()
+            unproved = status in (PASS, NA) and not proof
+            checked.append({'id': key, 'check': row.get('check', ''), 'proof': proof,
+                            'status': NONE if unproved else status, 'unproved': unproved})
+    return checked
+
+
 # ── judging ─────────────────────────────────────────────────────
+
+def judge_coverage(suite):
+    """[(metric, measured, minimum, status)] · no minimum = shown, not judged"""
+    names = [*suite['coverage'], *(k for k in suite['coverage_min'] if k not in suite['coverage'])]
+    return [(k, suite['coverage'].get(k), suite['coverage_min'].get(k),
+             judge_metric({'value': suite['coverage'].get(k), 'limit': suite['coverage_min'].get(k), 'op': '>='}))
+            for k in names]
+
 
 def worst(statuses):
     """One failure fails the lot; a missing result outranks a pass."""
@@ -176,7 +231,8 @@ def worst(statuses):
 
 def load_suite(spec, base, t):
     suite = {'type': spec['type'], 'name': spec.get('name') or t[spec['type']], 'note': spec.get('note', ''),
-             'cases': [], 'metrics': [], 'coverage': {}, 'files': [], 'problems': []}
+             'cases': [], 'metrics': [], 'coverage': {}, 'coverage_min': spec.get('coverage_min', {}),
+             'owasp': [], 'files': [], 'problems': []}
     patterns = [*spec.get('results', []), *([spec['metrics']] if spec.get('metrics') else [])]
     for pattern in patterns:
         found = sorted(glob.glob(str(base / pattern), recursive=True))
@@ -194,10 +250,24 @@ def load_suite(spec, base, t):
                 suite['problems'].append(f'{path.name}: {error}')
     if spec.get('coverage'):
         path = base / spec['coverage']
-        if path.exists():
+        try:
             suite['coverage'] = read_coverage(path)
             suite['files'].append(path)
-    statuses = {judge_metric(m) for m in suite['metrics']}
+        except FileNotFoundError:
+            suite['problems'].append(f'{t["notfound"]}: {spec["coverage"]}')
+        except (ValueError, KeyError, TypeError, ET.ParseError) as error:
+            suite['problems'].append(f'{path.name}: {error}')
+    if spec.get('owasp'):
+        path = base / spec['owasp']
+        try:
+            suite['owasp'] = read_owasp(path)
+            suite['files'].append(path)
+        except FileNotFoundError:
+            suite['problems'].append(f'{t["notfound"]}: {spec["owasp"]}')
+        except (ValueError, KeyError, TypeError) as error:
+            suite['problems'].append(f'{path.name}: {error}')
+    statuses = {judge_metric(m) for m in suite['metrics']} | {o['status'] for o in suite['owasp']}
+    statuses |= {status for *_, status in judge_coverage(suite)}
     if suite['cases']:
         seen = {c['status'] for c in suite['cases']}
         statuses.add(FAIL if 'failed' in seen else PASS if 'passed' in seen else NONE)
@@ -208,17 +278,24 @@ def load_suite(spec, base, t):
 
 
 def result_text(suite, t):
+    parts = []
     if suite['cases']:
         good = sum(c['status'] == 'passed' for c in suite['cases'])
         skipped = sum(c['status'] == 'skipped' for c in suite['cases'])
-        text = f'{good:,} / {len(suite["cases"]):,}' + (f' · {t["skipped"]} {skipped}' if skipped else '')
-    elif suite['metrics']:
+        parts.append(f'{good:,} / {len(suite["cases"]):,}' + (f' · {t["skipped"]} {skipped}' if skipped else ''))
+    if suite['metrics']:
         good = sum(judge_metric(m) == PASS for m in suite['metrics'])
         judged = sum(judge_metric(m) in (PASS, FAIL) for m in suite['metrics'])
-        text = f'{good} / {judged}' if judged else f'{len(suite["metrics"])} {t["item"]}'
-    else:
-        text = '—'
-    return text
+        parts.append(f'{good} / {judged}' if judged else f'{len(suite["metrics"])} {t["item"]}')
+    if suite['owasp']:
+        by_id = {}
+        for o in suite['owasp']:
+            by_id.setdefault(o['id'], set()).add(o['status'])
+        good = sum(FAIL not in v and NONE not in v for v in by_id.values())
+        parts.append(f'OWASP {good} / {len(OWASP)}')
+    if suite['coverage_min']:
+        parts.append(f'{t["coverage"]} {t[worst({x for *_, x in judge_coverage(suite)})]}')
+    return ' · '.join(parts) or '—'
 
 
 # ── page ────────────────────────────────────────────────────────
@@ -291,13 +368,23 @@ def suite_section(number, suite, t):
     if suite['metrics']:
         def with_unit(m, key):
             return '—' if m.get(key) is None else esc(f'{m[key]:,} {m.get("unit", "")}'.strip())
-        body += table([t['item'], t['n'], t['value'], t['limit'], t['status']], [
-            [esc(m['name']), esc(m.get('n', '—')), with_unit(m, 'value'),
+        named = any(m.get('standard') for m in suite['metrics'])
+        body += table([t['item'], *([t['standard']] if named else []), t['n'], t['value'], t['limit'],
+                       t['status']], [
+            [esc(m['name']), *([esc(m.get('standard', '—'))] if named else []), esc(m.get('n', '—')), with_unit(m, 'value'),
              '—' if m.get('limit') is None else f'{esc(m.get("op", "<="))} {with_unit(m, "limit")}',
              badge(judge_metric(m), t)] for m in suite['metrics']])
-    if suite['coverage']:
-        body += f'<h3>{esc(t["coverage"])}</h3>' + table(
-            list(suite['coverage']), [[f'{v:.1f}%' for v in suite['coverage'].values()]])
+    if suite['coverage'] or suite['coverage_min']:
+        body += f'<h3>{esc(t["coverage"])}</h3>' + table([t['item'], t['value'], t['limit'], t['status']], [
+            [esc(k), '—' if v is None else f'{v:.1f}%', '—' if low is None else f'&gt;= {low}%', badge(status, t)]
+            for k, v, low, status in judge_coverage(suite)])
+    if suite['owasp']:
+        def proof(o):
+            return o['proof'] or (t['noproof'] if o['unproved'] else t['notchecked'] if o['status'] == NONE else '—')
+        body += '<h3>OWASP Top 10:2025</h3>' + table(
+            [t['category'], t['check'], t['proof'], t['status']],
+            [[f'{o["id"]} {esc(OWASP[o["id"]])}', esc(o['check'] or '—'), esc(proof(o)), badge(o['status'], t)]
+             for o in suite['owasp']])
     return body + '</section>'
 
 
@@ -319,7 +406,8 @@ def build(config, base, out):
     for kind in config.get('required', ['unit', 'integration', 'e2e']):
         if kind not in declared:
             suites.append({'type': kind, 'name': t[kind], 'note': '', 'cases': [], 'metrics': [],
-                           'coverage': {}, 'files': [], 'problems': [t['nosuite']], 'status': NONE})
+                           'coverage': {}, 'coverage_min': {}, 'owasp': [], 'files': [],
+                           'problems': [t['nosuite']], 'status': NONE})
     suites.sort(key=lambda s: TYPES.index(s['type']))
 
     statuses = [s['status'] for s in suites]
@@ -370,7 +458,7 @@ figure{{margin:16px 0}}figcaption{{font-size:14px;color:#666}}
 details{{border-bottom:1px solid #e7e7e7}}summary{{cursor:pointer;padding:8px 0;font-size:14px}}
 pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:#f6f6f6;padding:12px;
 max-height:420px;overflow:auto}}
-.fail{{color:#b32425;font-weight:600}}.none,.nocriterion{{color:#666}}h2 span{{font-size:14px;margin-left:8px}}
+.fail{{color:#b32425;font-weight:600}}.none,.nocriterion,.na{{color:#666}}h2 span{{font-size:14px;margin-left:8px}}td span{{white-space:nowrap}}
 @media(max-width:600px){{body{{padding:24px 16px}}.facts th{{width:110px}}}}
 @media print{{@page{{size:A4;margin:16mm}}body{{padding:0;max-width:none}}
 details::details-content{{content-visibility:visible;height:auto}}pre{{max-height:none}}
@@ -395,10 +483,14 @@ def main():
     ap.add_argument('--init', action='store_true', help='write an example config and stop')
     args = ap.parse_args()
     if args.init:
-        if args.config.exists():
-            sys.exit(f'{args.config} already exists; not overwriting')
-        args.config.write_text(json.dumps(EXAMPLE, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        print(f'wrote {args.config}')
+        checks = [{'id': k, 'check': v, 'status': NONE, 'evidence': ''} for k, v in OWASP_CHECKS.items()]
+        files = {args.config: EXAMPLE, args.config.parent / 'test-owasp.json': checks}
+        for path in files:
+            if path.exists():
+                sys.exit(f'{path} already exists; not overwriting')
+        for path, content in files.items():
+            path.write_text(json.dumps(content, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            print(f'wrote {path}')
         return 0
     if not args.config.exists():
         sys.exit(f'{args.config} not found; run with --init to create it')
