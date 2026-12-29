@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""Build one self-contained HTML test report for any project. Standard library only (3.9+).
+
+    python build_report.py --init                 write test-report.json in this folder
+    python build_report.py                        read it and write reports/test-report.html
+    python build_report.py path/to/config.json --out report.html
+
+Reads JUnit XML, Jest/Vitest JSON and Playwright JSON for test cases, and a small
+metrics JSON for performance, load and security. Runs no tests.
+Exit code: 0 pass, 1 fail, 2 inconclusive (a required or declared suite has no result).
+"""
+import argparse
+import glob
+import html
+import json
+import math
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from pathlib import Path
+
+TYPES = ('unit', 'integration', 'e2e', 'performance', 'load', 'security')
+BLUE, RED, GREY = '#257de0', '#dc3c3d', '#c2c2c2'
+PASS, FAIL, NONE, OPEN = 'pass', 'fail', 'none', 'nocriterion'
+
+TEXT = {
+    'th': {
+        'title': 'รายงานผลการทดสอบระบบทั้งหมด', 'date': 'วันที่ทดสอบ', 'owner': 'ผู้จัดทำ',
+        'reviewer': 'ผู้ตรวจสอบ', 'purpose': 'วัตถุประสงค์', 'criteria': 'เกณฑ์', 'version': 'รุ่นที่ทดสอบ',
+        'environment': 'สภาพแวดล้อม', 'method': 'วิธีวัด', 'limits': 'ข้อจำกัด', 'unknown': 'ยังไม่ระบุ',
+        'dirty': ' + แก้ไขที่ยังไม่ commit', 'summary': 'สรุปผล', 'overall': 'ผลรวม', 'kinds': 'ประเภท',
+        'result': 'ผล', 'status': 'สถานะ', 'suite': 'ชุด', 'cases': 'เคส', 'passed': 'ผ่าน',
+        'failed': 'ไม่ผ่าน', 'skipped': 'ข้าม', 'time': 'เวลา', 'group': 'ไฟล์ / ส่วน', 'item': 'รายการ',
+        'value': 'ค่าที่วัด', 'limit': 'เกณฑ์', 'n': 'ครั้ง', 'coverage': 'Coverage', 'evidence': 'หลักฐาน',
+        'file': 'ไฟล์ผล', 'written': 'เขียนเมื่อ', 'failures': 'เคสที่ไม่ผ่าน', 'allcases': 'ผลของทุกเคส',
+        'notfound': 'ไม่พบไฟล์ผล', 'nosuite': 'ยังไม่มีชุดทดสอบ', PASS: '✓ ผ่าน', FAIL: '✕ ไม่ผ่าน',
+        NONE: '– ไม่มีผล', OPEN: '○ ไม่มีเกณฑ์', 'inconclusive': 'ยังสรุปไม่ได้',
+        'chart': 'ผลการทดสอบแยกตามชุด', 'unit': 'Unit test', 'integration': 'Integration test',
+        'e2e': 'E2E test', 'performance': 'Performance test', 'load': 'Load test', 'security': 'Security test',
+    },
+    'en': {
+        'title': 'System test report', 'date': 'Tested on', 'owner': 'Prepared by', 'reviewer': 'Reviewed by',
+        'purpose': 'Purpose', 'criteria': 'Criteria', 'version': 'Version tested', 'environment': 'Environment',
+        'method': 'Method', 'limits': 'Limitations', 'unknown': 'not set', 'dirty': ' + uncommitted changes',
+        'summary': 'Summary', 'overall': 'Overall', 'kinds': 'Type', 'result': 'Result', 'status': 'Status',
+        'suite': 'Suite', 'cases': 'Cases', 'passed': 'Passed', 'failed': 'Failed', 'skipped': 'Skipped',
+        'time': 'Time', 'group': 'File / area', 'item': 'Item', 'value': 'Measured', 'limit': 'Limit', 'n': 'n',
+        'coverage': 'Coverage', 'evidence': 'Evidence', 'file': 'Result file', 'written': 'Written',
+        'failures': 'Failed cases', 'allcases': 'All cases', 'notfound': 'result file not found',
+        'nosuite': 'no suite declared', PASS: '✓ Pass', FAIL: '✕ Fail', NONE: '– No result',
+        OPEN: '○ No criterion', 'inconclusive': 'Inconclusive', 'chart': 'Results by suite', 'unit': 'Unit test',
+        'integration': 'Integration test', 'e2e': 'E2E test', 'performance': 'Performance test',
+        'load': 'Load test', 'security': 'Security test',
+    },
+}
+
+EXAMPLE = {
+    'lang': 'th', 'system': 'ชื่อระบบของคุณ', 'owner': 'ทีมพัฒนา', 'reviewer': '',
+    'purpose': 'รวมผลทดสอบทุกชุดของระบบ', 'criteria': 'ทุกเคสต้องผ่าน และค่าที่วัดอยู่ในเกณฑ์',
+    'method': 'รันชุดทดสอบของโปรเจกต์ แล้วสร้างรายงานจากไฟล์ผล', 'environment': [], 'limits': [],
+    'required': ['unit', 'integration', 'e2e'],
+    'suites': [
+        {'type': 'unit', 'results': ['reports/unit*.xml'], 'coverage': 'coverage/coverage-summary.json'},
+        {'type': 'integration', 'results': ['reports/integration*.xml']},
+        {'type': 'e2e', 'results': ['reports/e2e*.json']},
+        {'type': 'performance', 'metrics': 'reports/performance.json'},
+        {'type': 'load', 'metrics': 'reports/load.json'},
+        {'type': 'security', 'metrics': 'reports/security.json'},
+    ],
+}
+
+
+def esc(value):
+    return html.escape(str(value))
+
+
+# ── readers ─────────────────────────────────────────────────────
+
+def case(group, name, status, ms=0, error=''):
+    return {'group': group, 'name': name, 'status': status, 'ms': ms, 'error': error}
+
+
+def read_junit(path):
+    cases = []
+    for node in ET.parse(path).getroot().iter('testcase'):
+        bad = node.find('failure')
+        bad = node.find('error') if bad is None else bad
+        status = 'failed' if bad is not None else 'skipped' if node.find('skipped') is not None else 'passed'
+        error = '' if bad is None else (bad.text or bad.get('message') or '')
+        cases.append(case(node.get('file') or node.get('classname') or path.stem, node.get('name', ''),
+                          status, float(node.get('time') or 0) * 1000, error))
+    return cases
+
+
+def read_jest(data):
+    cases = []
+    for suite in data['testResults']:
+        group = '/'.join(suite['name'].replace('\\', '/').split('/')[-3:])
+        found = suite.get('assertionResults') or []
+        if not found and suite.get('status') == 'failed':
+            cases.append(case(group, '(file did not load)', 'failed', error=suite.get('message', '')))
+        for a in found:
+            status = a['status'] if a['status'] in ('passed', 'failed') else 'skipped'
+            cases.append(case(group, ' › '.join([*a.get('ancestorTitles', []), a['title']]), status,
+                              a.get('duration') or 0, '\n'.join(a.get('failureMessages') or [])))
+    return cases
+
+
+def read_playwright(data):
+    cases = []
+
+    def walk(suite, file, trail):
+        for spec in suite.get('specs', []):
+            for test in spec['tests']:
+                last = test['results'][-1] if test.get('results') else {}
+                status = {'expected': 'passed', 'skipped': 'skipped'}.get(test['status'], 'failed')
+                name = ' › '.join([*trail, spec['title']])
+                if test.get('projectName'):
+                    name += f' [{test["projectName"]}]'
+                if test['status'] == 'flaky':
+                    name += ' (flaky)'
+                cases.append(case(file, name, status, last.get('duration', 0),
+                                  '\n'.join(e.get('message', '') for e in last.get('errors', []))))
+        for sub in suite.get('suites', []):
+            walk(sub, file, [*trail, sub['title']])
+
+    for top in data['suites']:
+        walk(top, top.get('file') or top.get('title'), [])
+    cases += [case('Playwright', 'run error', 'failed', error=e.get('message', '')) for e in data.get('errors', [])]
+    return cases
+
+
+def read_cases(path):
+    if path.suffix.lower() == '.xml':
+        return read_junit(path)
+    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    if 'testResults' in data:
+        return read_jest(data)
+    if 'suites' in data:
+        return read_playwright(data)
+    raise ValueError('not JUnit XML, Jest/Vitest JSON or Playwright JSON')
+
+
+def judge_metric(row):
+    """A metric with no limit is reported, never judged."""
+    value, limit = row.get('value'), row.get('limit')
+    if value is None:
+        return NONE
+    if limit is None:
+        return OPEN
+    op = row.get('op', '<=')
+    ok = {'<': value < limit, '<=': value <= limit, '>': value > limit, '>=': value >= limit,
+          '=': value == limit}[op]
+    return PASS if ok else FAIL
+
+
+def read_coverage(path):
+    if path.suffix.lower() == '.xml':  # Cobertura
+        root = ET.parse(path).getroot()
+        rates = (('lines', 'line-rate'), ('branches', 'branch-rate'))
+        return {k: float(root.get(a)) * 100 for k, a in rates if root.get(a)}
+    total = json.loads(path.read_text(encoding='utf-8-sig'))['total']
+    return {k: total[k]['pct'] for k in ('lines', 'statements', 'functions', 'branches') if k in total}
+
+
+# ── judging ─────────────────────────────────────────────────────
+
+def worst(statuses):
+    """One failure fails the lot; a missing result outranks a pass."""
+    for status in (FAIL, NONE, PASS, OPEN):
+        if status in statuses:
+            return status
+    return NONE
+
+
+def load_suite(spec, base, t):
+    suite = {'type': spec['type'], 'name': spec.get('name') or t[spec['type']], 'note': spec.get('note', ''),
+             'cases': [], 'metrics': [], 'coverage': {}, 'files': [], 'problems': []}
+    patterns = [*spec.get('results', []), *([spec['metrics']] if spec.get('metrics') else [])]
+    for pattern in patterns:
+        found = sorted(glob.glob(str(base / pattern), recursive=True))
+        if not found:
+            suite['problems'].append(f'{t["notfound"]}: {pattern}')
+        for name in found:
+            path = Path(name)
+            try:
+                if pattern == spec.get('metrics'):
+                    suite['metrics'] += json.loads(path.read_text(encoding='utf-8-sig'))
+                else:
+                    suite['cases'] += read_cases(path)
+                suite['files'].append(path)
+            except (ValueError, KeyError, TypeError, ET.ParseError) as error:
+                suite['problems'].append(f'{path.name}: {error}')
+    if spec.get('coverage'):
+        path = base / spec['coverage']
+        if path.exists():
+            suite['coverage'] = read_coverage(path)
+            suite['files'].append(path)
+    statuses = {judge_metric(m) for m in suite['metrics']}
+    if suite['cases']:
+        seen = {c['status'] for c in suite['cases']}
+        statuses.add(FAIL if 'failed' in seen else PASS if 'passed' in seen else NONE)
+    if suite['problems']:
+        statuses.add(NONE)
+    suite['status'] = worst(statuses)
+    return suite
+
+
+def result_text(suite, t):
+    if suite['cases']:
+        good = sum(c['status'] == 'passed' for c in suite['cases'])
+        skipped = sum(c['status'] == 'skipped' for c in suite['cases'])
+        text = f'{good:,} / {len(suite["cases"]):,}' + (f' · {t["skipped"]} {skipped}' if skipped else '')
+    elif suite['metrics']:
+        good = sum(judge_metric(m) == PASS for m in suite['metrics'])
+        judged = sum(judge_metric(m) in (PASS, FAIL) for m in suite['metrics'])
+        text = f'{good} / {judged}' if judged else f'{len(suite["metrics"])} {t["item"]}'
+    else:
+        text = '—'
+    return text
+
+
+# ── page ────────────────────────────────────────────────────────
+
+def donut(slices, caption):
+    """Inline SVG, so the file needs no images and no chart library."""
+    total = sum(v for _, v, _ in slices)
+    if not total:
+        return ''
+    shown = [s for s in slices if s[1]]
+    arcs, angle = '', -math.pi / 2
+    for _, value, color in shown:
+        if value == total:
+            arcs = f'<circle cx="80" cy="80" r="56" fill="none" stroke="{color}" stroke-width="34"/>'
+            break
+        end = angle + 2 * math.pi * value / total
+        x1, y1 = 80 + 56 * math.cos(angle), 80 + 56 * math.sin(angle)
+        x2, y2 = 80 + 56 * math.cos(end), 80 + 56 * math.sin(end)
+        arcs += (f'<path d="M{x1:.2f} {y1:.2f}A56 56 0 {int(value / total > 0.5)} 1 {x2:.2f} {y2:.2f}" '
+                 f'fill="none" stroke="{color}" stroke-width="34"/>')
+        angle = end
+    legend = ''.join(f'<li><i style="background:{c}"></i>{esc(n)} <b>{v:,}</b> ({v / total:.0%})</li>'
+                     for n, v, c in shown)
+    return (f'<figure><div class="chart"><svg viewBox="0 0 160 160" width="190" height="190" role="img" '
+            f'aria-label="{esc(caption)}">{arcs}</svg><ul>{legend}</ul></div>'
+            f'<figcaption>{esc(caption)}</figcaption></figure>')
+
+
+def table(head, rows):
+    def line(tag, cells):
+        return '<tr>' + ''.join(f'<{tag}>{c}</{tag}>' for c in cells) + '</tr>'
+    return ('<div class="scroll"><table>' + line('th', [esc(h) for h in head])
+            + ''.join(line('td', r) for r in rows) + '</table></div>')
+
+
+def badge(status, t):
+    return f'<span class="{status}">{esc(t[status])}</span>'
+
+
+def seconds(ms):
+    return f'{ms / 1000:,.2f} s' if ms >= 1000 else f'{ms:,.0f} ms'
+
+
+def suite_section(number, suite, t):
+    body = f'<section><h2>{number}. {esc(suite["name"])} {badge(suite["status"], t)}</h2>'
+    if suite['note']:
+        body += f'<p>{esc(suite["note"])}</p>'
+    body += ''.join(f'<p class="fail">{esc(p)}</p>' for p in suite['problems'])
+    cases = suite['cases']
+    if cases:
+        count = {s: sum(c['status'] == s for c in cases) for s in ('passed', 'failed', 'skipped')}
+        body += donut([(t['passed'], count['passed'], BLUE), (t['failed'], count['failed'], RED),
+                       (t['skipped'], count['skipped'], GREY)], f'{suite["name"]} · {len(cases):,} {t["cases"]}')
+        groups = {}
+        for c in cases:
+            groups.setdefault(c['group'], []).append(c)
+        body += table([t['group'], t['cases'], t['passed'], t['failed'], t['skipped'], t['time']], [
+            [esc(g), len(rows), *(sum(c['status'] == s for c in rows) for s in ('passed', 'failed', 'skipped')),
+             seconds(sum(c['ms'] for c in rows))] for g, rows in sorted(groups.items())])
+        failed = [c for c in cases if c['status'] == 'failed']
+        if failed:
+            body += f'<h3>{esc(t["failures"])}</h3>' + ''.join(
+                f'<p><b>{esc(c["name"])}</b><br>{esc(c["group"])}</p><pre>{esc(c["error"][-4000:])}</pre>'
+                for c in failed)
+        words = {'passed': t['passed'], 'failed': '✕ ' + t['failed'], 'skipped': t['skipped']}
+        body += (f'<details><summary>{esc(t["allcases"])}</summary>'
+                 + table([t['group'], t['item'], t['result'], t['time']],
+                         [[esc(c['group']), esc(c['name']), esc(words[c['status']]), seconds(c['ms'])]
+                          for c in cases]) + '</details>')
+    if suite['metrics']:
+        def with_unit(m, key):
+            return '—' if m.get(key) is None else esc(f'{m[key]:,} {m.get("unit", "")}'.strip())
+        body += table([t['item'], t['n'], t['value'], t['limit'], t['status']], [
+            [esc(m['name']), esc(m.get('n', '—')), with_unit(m, 'value'),
+             '—' if m.get('limit') is None else f'{esc(m.get("op", "<="))} {with_unit(m, "limit")}',
+             badge(judge_metric(m), t)] for m in suite['metrics']])
+    if suite['coverage']:
+        body += f'<h3>{esc(t["coverage"])}</h3>' + table(
+            list(suite['coverage']), [[f'{v:.1f}%' for v in suite['coverage'].values()]])
+    return body + '</section>'
+
+
+def git(base, *args):
+    try:
+        done = subprocess.run(['git', *args], cwd=base, capture_output=True, text=True, encoding='utf-8')
+    except OSError:
+        return ''
+    return done.stdout.strip() if not done.returncode else ''
+
+
+def build(config, base, out):
+    t = TEXT[config.get('lang', 'th')]
+    for spec in config['suites']:
+        if spec['type'] not in TYPES:
+            sys.exit(f'unknown suite type "{spec["type"]}" (use one of: {", ".join(TYPES)})')
+    suites = [load_suite(spec, base, t) for spec in config['suites']]
+    declared = {s['type'] for s in suites}
+    for kind in config.get('required', ['unit', 'integration', 'e2e']):
+        if kind not in declared:
+            suites.append({'type': kind, 'name': t[kind], 'note': '', 'cases': [], 'metrics': [],
+                           'coverage': {}, 'files': [], 'problems': [t['nosuite']], 'status': NONE})
+    suites.sort(key=lambda s: TYPES.index(s['type']))
+
+    statuses = [s['status'] for s in suites]
+    overall = FAIL if FAIL in statuses else NONE if NONE in statuses else PASS
+    head = git(base, 'rev-parse', '--short', 'HEAD')
+    version = config.get('version') or (
+        f'commit {head}' + (t['dirty'] if git(base, 'status', '--porcelain') else '') if head else t['unknown'])
+
+    def value(v):
+        if isinstance(v, list):
+            return '<ul>' + ''.join(f'<li>{esc(x)}</li>' for x in v) + '</ul>' if v else esc(t['unknown'])
+        return esc(v or t['unknown'])
+
+    facts = [(t['date'], f'{datetime.now():%Y-%m-%d %H:%M}')] + [
+        (t[k], version if k == 'version' else config.get(k))
+        for k in ('owner', 'reviewer', 'purpose', 'criteria', 'version', 'environment', 'method', 'limits')]
+    title = config.get('title') or t['title']
+    overall_text = t['inconclusive'] if overall == NONE else t[overall]
+    summary = (f'<section><h2>1. {esc(t["summary"])}</h2>'
+               f'<p><b>{esc(t["overall"])}: <span class="{overall}">{esc(overall_text)}</span></b></p>'
+               + donut([(t[PASS], statuses.count(PASS), BLUE), (t[FAIL], statuses.count(FAIL), RED),
+                        (t[NONE], statuses.count(NONE), GREY), (t[OPEN], statuses.count(OPEN), '#c99700')],
+                       t['chart'])
+               + table([t['kinds'], t['suite'], t['result'], t['status']],
+                       [[esc(t[s['type']]), esc(s['name']), esc(result_text(s, t)), badge(s['status'], t)]
+                        for s in suites]) + '</section>')
+    body = ''.join(suite_section(n, s, t) for n, s in enumerate(suites, 2))
+    evidence = [[esc(f.relative_to(base) if f.is_relative_to(base) else f),
+                 f'{datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d %H:%M}'] for s in suites for f in s['files']]
+    body += (f'<section><h2>{len(suites) + 2}. {esc(t["evidence"])}</h2>'
+             + table([t['file'], t['written']], evidence) + '</section>')
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f'''<!DOCTYPE html>
+<html lang="{esc(config.get("lang", "th"))}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><title>{esc(title)}</title><style>
+body{{font:16px/1.65 "Leelawadee UI","Noto Sans Thai",system-ui,sans-serif;color:#191919;background:#fff;
+max-width:960px;margin:0 auto;padding:48px 24px}}
+header{{border-bottom:2px solid #191919;padding-bottom:16px}}header p{{margin:4px 0 0;color:#666}}
+h1{{font-size:30px;line-height:1.35;margin:0}}h2{{font-size:21px;margin:48px 0 8px}}h3{{font-size:16px;margin:24px 0 4px}}
+table{{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}}
+th,td{{text-align:left;padding:7px 10px;border-bottom:1px solid #e7e7e7;vertical-align:top;overflow-wrap:anywhere}}
+.facts{{margin-top:20px;font-size:15px}}.facts th{{width:190px}}ul{{margin:0;padding-left:20px}}
+.scroll{{overflow-x:auto;margin-bottom:12px}}.scroll tr:first-child th{{border-bottom:1px solid #191919}}
+figure{{margin:16px 0}}figcaption{{font-size:14px;color:#666}}
+.chart{{display:flex;gap:32px;align-items:center;flex-wrap:wrap}}.chart ul{{list-style:none;padding:0}}
+.chart i{{display:inline-block;width:12px;height:12px;margin-right:8px}}
+details{{border-bottom:1px solid #e7e7e7}}summary{{cursor:pointer;padding:8px 0;font-size:14px}}
+pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;background:#f6f6f6;padding:12px;
+max-height:420px;overflow:auto}}
+.fail{{color:#b32425;font-weight:600}}.none,.nocriterion{{color:#666}}h2 span{{font-size:14px;margin-left:8px}}
+@media(max-width:600px){{body{{padding:24px 16px}}.facts th{{width:110px}}}}
+@media print{{@page{{size:A4;margin:16mm}}body{{padding:0;max-width:none}}
+details::details-content{{content-visibility:visible;height:auto}}pre{{max-height:none}}
+h2{{break-after:avoid}}figure,tr{{break-inside:avoid}}}}
+</style></head><body>
+<header><h1>{esc(title)}</h1><p>{esc(config.get("system", ""))}</p></header>
+<table class="facts">{"".join(f"<tr><th>{esc(k)}</th><td>{value(v)}</td></tr>" for k, v in facts)}</table>
+{summary}{body}</body></html>
+''', encoding='utf-8')
+    for s in suites:
+        print(f'{t[s["status"]]:16} {s["name"]}: {result_text(s, t)}')
+        for problem in s['problems']:
+            print(f'    {problem}')
+    print(f'{t["overall"]}: {overall_text}\n{out}')
+    return {PASS: 0, FAIL: 1, NONE: 2}[overall]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('config', nargs='?', default='test-report.json', type=Path)
+    ap.add_argument('--out', type=Path, help='default: reports/test-report.html beside the config')
+    ap.add_argument('--init', action='store_true', help='write an example config and stop')
+    args = ap.parse_args()
+    if args.init:
+        if args.config.exists():
+            sys.exit(f'{args.config} already exists; not overwriting')
+        args.config.write_text(json.dumps(EXAMPLE, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        print(f'wrote {args.config}')
+        return 0
+    if not args.config.exists():
+        sys.exit(f'{args.config} not found; run with --init to create it')
+    base = args.config.resolve().parent
+    config = json.loads(args.config.read_text(encoding='utf-8-sig'))
+    return build(config, base, (args.out or base / 'reports' / 'test-report.html').resolve())
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.exit(main())
