@@ -14,7 +14,7 @@ description: >-
 license: MIT
 metadata:
   author: tp-job (enhanced by Claude)
-  version: "2.3.0"
+  version: "2.4.0"
   source: >-
     Promethean-Parthenon Role · Task · Format doctrine applied to agent orchestration; Model
     Context Protocol specification revision 2025-11-25 and Claude Code MCP configuration

@@ -6,6 +6,7 @@
 # Uses directory junctions, which need neither admin rights nor Developer Mode.
 # Links, not copies: `git pull` in this repo updates every installed skill.
 # An existing folder with the same name is left alone and reported.
+# The subagents in agents\ are linked as one folder, <target>\..\agents\agent-skill.
 param([string]$Target = (Join-Path $HOME '.claude\skills'))
 
 $ErrorActionPreference = 'Stop'
@@ -28,4 +29,16 @@ $active | ForEach-Object { Get-Item (Join-Path $root $_) } | ForEach-Object {
     }
     New-Item -ItemType Junction -Path $dest -Target $_.FullName | Out-Null
     Write-Host "link  $($_.Name)"
+}
+
+$agentsDir = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Target).ProviderPath) 'agents'
+New-Item -ItemType Directory -Force -Path $agentsDir | Out-Null
+$dest = Join-Path $agentsDir 'agent-skill'
+$existing = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+if ($existing -and -not $existing.LinkType) {
+    Write-Host 'skip  agents (agent-skill already exists and is not a link)'
+} else {
+    if ($existing) { $existing.Delete() }
+    New-Item -ItemType Junction -Path $dest -Target (Join-Path $root 'agents') | Out-Null
+    Write-Host 'link  agents'
 }

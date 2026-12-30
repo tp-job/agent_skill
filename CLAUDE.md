@@ -8,7 +8,7 @@ Browse them in [README.md](README.md). The machine-readable index is [skill.json
 
 ## Layout
 
-The repository root holds only the **hubs** — the few skills a user is expected to remember — and five **realm** folders. Every other skill lives inside exactly one realm. A realm is a plain directory, never a skill:
+The repository root holds only the **hubs** — the few skills a user is expected to remember — and five **realm** folders, plus `agents/`. Every other skill lives inside exactly one realm. A realm is a plain directory, never a skill:
 
 ```
 promethean-parthenon/   hub — engineering; routes to core/
@@ -20,6 +20,8 @@ design/        design specialists — athena-erechtheion's spokes
 web/           web delivery and quality
 stack/         application stacks
 knowledge/     knowledge, notes, analysis, teaching
+
+agents/        subagents, one .md file each — not a realm, holds no skills
 ```
 
 **A hub is named in the library's Greek and Roman register as two words, like `promethean-parthenon`**: the power or quality first, then its place. It is one of the few names a user is expected to remember, so the name is allowed to be memorable rather than literal. **A realm is named as one plain, literal English word for its category** — `core`, `design`, `web`, `stack`, `knowledge` — never a myth name: nobody needs to remember a realm's name, only guess it correctly from the skill inside, and a plain word guesses better than a myth reference does. Keep new hubs and realms in their respective form. Skill folders inside a realm keep plain descriptive names too — they are found by description, not remembered. The list, the hubs and each hub's spokes live in one file, `scripts/skills_layout.py` — every build and check script reads it, so change the layout there and nowhere else. `build-index.py` fails on a non-hub skill at the top level, a skill in an unknown realm, a hub name that isn't two words, or a realm name that isn't one.
@@ -39,6 +41,23 @@ Each skill folder's name **exactly matches** the `name:` in its `SKILL.md`, and 
 Fixed vocabulary. Do not introduce `refer/`, `resources/`, `docs/`, or `lib/` — a reader (human or model) should be able to guess a path without looking.
 
 Two skills deviate deliberately: `web/vercel-react-best-practices/rules/` holds ~68 single-rule files that are built into a rules bundle, and `core/senior-leadership-advisor/roles/` holds per-discipline role definitions. Both are documented in their own SKILL.md.
+
+---
+
+## Content comes from the user's work
+
+A skill or agent earns its place with what Claude does **not** already know: this user's projects, team rules, past failures, decisions and preferred output. Clean-code principles, how to debug and what a unit test is are already in the model, and repeating them only costs context.
+
+| BAD (Claude does this unprompted) | BETTER (only this user's work shows it) |
+| --- | --- |
+| "Reproduce the bug before fixing it" | "Every route returns 404: another project's server holds port 3000" |
+| "Test boundary values" | "No score is `null`, a third state, never 0" |
+| "Keep functions small" | "ESLint `max-lines` is a ratchet: split the file, never raise the limit" |
+
+- **Find it before writing.** Read the project's `CLAUDE.md` and rule files, the lessons-learned file, Claude Code's saved memories, and the user's own prompts in past sessions. Ask only for what those do not hold.
+- **Test each line:** if Claude would do the same without it, delete the line.
+- **Keep it true.** Check a command or path in the project before writing it down, and tell the reader to check it again.
+- **This repository is public.** No keys, URLs of private services, student ids or teammates' names, and no unfixed security hole.
 
 ---
 
@@ -99,6 +118,20 @@ Every skill description sits in the model's context in every session, so the plu
 - **The whole listing has a budget too**: 1% of the context window, shared with every other installed plugin. When it overflows, Claude Code keeps every name but drops the descriptions of the least-invoked skills first, and a skill listed by name alone only fires when typed. `lint-skills.py` caps this library's share (`LISTING_LIMIT`) so growth is a decision. Raising the budget (`skillListingBudgetFraction`) or turning off unused plugins (`/plugin`) is the user's setting, not a repo change.
 
 **Before adding a new skill, check whether an active skill or a core specialist already owns its triggers.** If one does, add the content as a `references/` file of that skill instead. `security`, `tracking-and-debugging`, `agent-skill-creator` and `web-design-guidelines` were merged this way into `owasp-top-10-2025`, `debug-master`, `skill-creator` and `ui-checker`.
+
+---
+
+## Agents
+
+`agents/<name>.md` is a subagent: a system prompt with its own context, for a job too large to do inline. The plugin loads the folder by itself, so `plugin.json` needs no `agents` key, and the install scripts link it into `~/.claude/agents/agent-skill`.
+
+- File name == `name:`, a plain descriptive name like a realm's skills.
+- The description is at most 500 characters and says what the agent is **not** for: it loads in every session.
+- List `tools:`, the fewest the job needs. A read-only agent gets no `Bash`. Leaving out `Agent` stops it from spawning others.
+- Leave `model` and `effort` out unless the job is clearly cheaper than the session (`code-reader`).
+- `hooks`, `mcpServers`, `permissionMode` and `initialPrompt` are ignored in a plugin agent.
+- An agent stands alone, like a spoke: no links to a skill. It ends with the exact shape of its report, because the caller sees nothing else.
+- Add one only when a job recurs, needs its own context, and no existing agent covers it.
 
 ---
 

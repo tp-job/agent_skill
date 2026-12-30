@@ -21,7 +21,7 @@ INDEX = os.path.join(ROOT, 'skill.json')
 README = os.path.join(ROOT, 'README.md')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from skills_layout import HUB_NOTE, HUBS, REALMS, active, discover, spokes  # noqa: E402
+from skills_layout import HUB_NOTE, HUBS, REALMS, active, agents, discover, spokes  # noqa: E402
 
 # Inserted verbatim right after the intro, before Install. Skills fire from their
 # `description` automatically — a user should never need to remember a folder name to
@@ -75,7 +75,8 @@ INSTALL = [
     'Update later with `/plugin marketplace update tp-job-skills`.',
     '',
     '**2. Clone and link.** Keeps a normal git checkout you can `git pull`; '
-    'each skill is linked into `~/.claude/skills/` without touching skills already there.',
+    'each skill is linked into `~/.claude/skills/`, and the agents into '
+    '`~/.claude/agents/agent-skill/`, without touching anything already there.',
     '',
     '```bash',
     'git clone %s ~/.claude/agent-skill' % REPO,
@@ -92,7 +93,7 @@ INSTALL = [
     'Pass a path to install into one project instead: '
     '`sh scripts/install.sh ./.claude/skills` or `install.ps1 .\\.claude\\skills`.',
     '',
-    '**3. Clone straight into a skills folder.** Only works when that folder does not exist yet:',
+    '**3. Clone straight into a skills folder.** Skills only, no agents, and only when that folder does not exist yet:',
     '',
     '```bash',
     'git clone %s .claude/skills' % REPO,
@@ -246,6 +247,17 @@ def main():
         lines += ['## %s' % heading, '', '*%s*' % meaning, '', '| Skill | What it does |', '| --- | --- |']
         lines += [row(s) for s in members]
         lines.append('')
+
+    lines += ['## Agents — workers for large code jobs', '',
+              '*Subagents, each with its own context. Claude picks one from its description, or ask '
+              'for it by name, e.g. "use the code-reader agent".*', '',
+              '| Agent | What it does |', '| --- | --- |']
+    for name, rel in agents().items():
+        fm = parse_frontmatter(rel) or {}
+        if fm.get('name') != name:
+            problems.append('%s: file name != agent name (%s)' % (rel, fm.get('name')))
+        lines.append('| [%s](%s) | %s |' % (name, rel, fm.get('description', '')))
+    lines.append('')
 
     with open(README, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines))

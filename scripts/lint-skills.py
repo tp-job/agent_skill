@@ -18,8 +18,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from skills_layout import active as active_skills, discover  # noqa: E402
+from skills_layout import active as active_skills, agents, discover  # noqa: E402
 DESC_LIMIT = 1024       # Agent Skills spec / Claude API upload limit (Claude Code truncates at 1,536)
+AGENT_DESC_LIMIT = 500  # agents/*.md: these descriptions load in every session too
 LINE_LIMIT = 400        # CLAUDE.md: SKILL.md is a router, keep it under ~400 lines
 TOC_LINES = 100         # Anthropic best practice: a reference over 100 lines opens with a Contents list
 # First or second person in the description's own voice. Quoted trigger phrases ("I'm stuck")
@@ -100,6 +101,18 @@ def main():
             if not any(name in open(p, encoding='utf-8').read() for p in pool if p != ref):
                 found['orphaned reference (nothing links to it)'].append(ref)
 
+    for name, path in agents().items():
+        fm = frontmatter(open(path, encoding='utf-8').read()) or ''
+        desc = description(fm)
+        if not desc or len(desc) > AGENT_DESC_LIMIT:
+            found['agent description missing or over %d chars' % AGENT_DESC_LIMIT].append('%s (%d)' % (path, len(desc)))
+        if not NEGATIVE.search(desc):
+            found['description has no negative scope ("Not for ...")'].append(path)
+        if not re.search(r'^tools:', fm, re.M):
+            found['agent has no tools: list (it would inherit every tool)'].append(path)
+        for key in re.findall(r'^(hooks|mcpServers|permissionMode|initialPrompt):', fm, re.M):
+            found['agent field that Claude Code ignores in a plugin'].append('%s (%s)' % (path, key))
+
     for path in glob.glob('**/*.md', recursive=True):
         norm = path.replace('\\', '/')
         if '/bundled/' in norm or norm.startswith('node_modules/'):
@@ -137,7 +150,7 @@ def main():
     for path in scanned:
         text = open(path, encoding='utf-8').read()
         for name in sorted(set(re.findall(r'agent-skill:([a-z0-9-]+)', text))):
-            if name not in active:
+            if name not in active and name not in agents():
                 found['namespaced example names an inactive skill'].append('%s -> agent-skill:%s' % (path, name))
     for name in re.findall(r'^\| `([a-z0-9-]+)`[^\n]*\| itself \|$', open('README.md', encoding='utf-8').read(), re.M):
         if name not in active:

@@ -6,6 +6,7 @@
 #
 # Links, not copies: `git pull` in this repo updates every installed skill.
 # An existing folder with the same name is left alone and reported.
+# The subagents in agents/ are linked as one folder, <target>/../agents/agent-skill.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,3 +30,14 @@ for rel in $ACTIVE; do
   ln -s "$dir" "$dest"
   echo "link  $name"
 done
+
+AGENTS="$(dirname "$TARGET")/agents"
+mkdir -p "$AGENTS"
+dest="$AGENTS/agent-skill"
+if [ -e "$dest" ] && [ ! -L "$dest" ]; then
+  echo "skip  agents (agent-skill already exists and is not a link)"
+else
+  rm -f "$dest"
+  ln -s "$ROOT/agents" "$dest"
+  echo "link  agents"
+fi
