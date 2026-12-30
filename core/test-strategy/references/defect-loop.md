@@ -57,3 +57,13 @@ Then write the report with D-07 at the top. Escalation ends the loop; it does no
 ## Flaky tests
 
 A test that passes and fails on the same code is a defect, logged at Medium or higher. Quarantine it with an owner and a date, find the cause (shared state, time, ordering, network), fix it. Never add retries until it goes green.
+
+| Cause | Tell | Fix |
+| --- | --- | --- |
+| Read before the write lands: work done after the response is sent | "expected 13 to be greater than 13" | poll until the value moves, with a limit |
+| Page inspected between two loads, such as during a redirect | sometimes finds nothing on an empty page | wait for the final URL or a landmark of the final page, not for "no spinner" |
+| Test files share a database | 401 or 404 for a user another file deleted | own data per file, or run those files one at a time |
+| Production guard trips | 429 instead of the expected answer | raise the limit for tests, except in the test of the limiter |
+| Clock | fails around midnight or in another time zone | a fixed clock and an explicit zone |
+
+Polling waits for one named event and still fails when it never comes. A retry runs the whole test again and hides the cause.

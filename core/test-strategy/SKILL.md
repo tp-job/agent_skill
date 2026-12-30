@@ -14,7 +14,7 @@ description: >-
 license: MIT
 metadata:
   author: tp-job (enhanced by Claude)
-  version: "1.2.0"
+  version: "1.3.0"
   source: >-
     ISTQB test levels and design techniques, property-based and coverage-guided fuzzing practice,
     and the owner's hand-drawn test flow, redesigned with gates and a bounded defect loop
@@ -76,8 +76,8 @@ The full seven steps are for work where a missed bug is expensive. Pick the trac
 | **1 Plan** | Write scope, top risks, and exit criteria with numbers. If no written requirement exists, write the target first — a test plan built on invented requirements proves the invention. | a filled [test plan](assets/test-plan-template.md) | [exit-criteria](references/exit-criteria.md) |
 | **2 Design** | Derive cases from the requirement, not from the code. Partition, take boundaries, tabulate rule combinations, map states. | case list, decision table | [test-design-techniques](references/test-design-techniques.md) |
 | **3 Unit** | White box per function; add grey-box seams for collaborators. Fuzz pure functions that parse or transform input. | unit suite, fuzz harness | [test-levels](references/test-levels.md) · [fuzzing](references/fuzzing.md) |
-| **4 Integration** | Real database, real queue, real filesystem in a container; mock only what you do not own. | integration suite | [test-levels](references/test-levels.md) |
-| **5 System** | Black box against the running app: end-to-end paths, API fuzz from the schema, a load baseline, a security pass. | e2e suite, API fuzz run, perf numbers | [test-levels](references/test-levels.md) · [fuzzing](references/fuzzing.md) |
+| **4 Integration** | Real database, real queue, real filesystem in a container; mock only what you do not own. | integration suite | [test-levels](references/test-levels.md) · simultaneous saves, database outage: [whole-system-tests](references/whole-system-tests.md) |
+| **5 System** | Black box against the running app: end-to-end paths, API fuzz from the schema, a load baseline, a security pass. | e2e suite, API fuzz run, perf numbers | [test-levels](references/test-levels.md) · [fuzzing](references/fuzzing.md) · every route, every page, local against online: [whole-system-tests](references/whole-system-tests.md) |
 | **6 Acceptance** | Each acceptance criterion checked by an agent playing the user; a human judges what needs taste or values. | criterion-by-criterion verdict | [ai-acceptance-testing](references/ai-acceptance-testing.md) |
 | **7 Report** | Fill the fixed table from real runs, blocking items first. | report | [report-template](references/report-template.md) · HTML from result files: [html-report](references/html-report.md) · coverage, OWASP Top 10, WCAG and other criteria: [standards](references/standards.md) |
 
@@ -115,6 +115,7 @@ The higher the level, the less the test knows about the code — and the closer 
 - **Exit criteria are written before the first test runs.** Written after, they describe whatever passed.
 - **Never report a pass you did not observe.** Paste the command and its summary line; "should pass" is not a result.
 - **A test that has never failed has not proven anything.** Break the code once (or run mutation testing) and watch the test go red.
+- **Expected values come from outside the code** — the requirement or a worksheet done by hand, never the program's own output.
 - **Coverage is a floor, not a verdict.** 100% line coverage with weak assertions catches nothing; mutation score says whether assertions bite.
 - **Fuzz has a time box and a stop rule.** Stop when no new crash or new coverage appears for the boxed time, not "when it feels done".
 - **Mock what you do not own, integrate what you do.** A mocked database proves the mock.

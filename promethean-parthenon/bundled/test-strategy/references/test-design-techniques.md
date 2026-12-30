@@ -79,6 +79,19 @@ The illegal rows are where money and permissions leak.
 
 ---
 
+## Where the expected value comes from
+
+A case is only as good as its expected value. Take it from outside the program: the requirement, or a worksheet worked out by hand that sits beside the test and names the rule behind each step.
+
+BAD — run the code, copy 72.5 into the assertion. The test now protects whatever the code does, right or wrong.
+BETTER — work out 0.6 × 80 + 0.4 × 61.25 = 72.5 from the written rule, then compare.
+
+- Use at least three data sets: complete, incomplete (a value missing, which is not the same as 0), and one at a limit where rounding could tip the result.
+- Change the worksheet and the test together. If they disagree with the code, settle the rule before touching any of the three.
+- Copying current output is right only for pinning old behaviour before a refactor. Name those tests so nobody reads them as proof of correctness.
+
+---
+
 ## When not to apply
 
 - A pure pass-through with no rules: one happy path and one error path are enough.

@@ -43,6 +43,19 @@ These have no common result format, so each is a JSON list the project's script 
 
 Which numbers to use and what counts as evidence: `standards.md` in this folder.
 
+## Online beside local
+
+Describe the local result files in a second config, and name it in the first:
+
+```json
+{ "label": "Online", "compare": "test-report.local.json", "suites": [ … ] }
+{ "label": "Local", "suites": [ … ] }
+```
+
+The report gains a section listing every case or metric that failed in either run, whether the other run failed too, and where to look first; then the values measured in both and the ratio. Items are matched by suite type, suite name and item name, so keep those equal and copy the local result files somewhere the online run does not overwrite. The verdict comes from this run only. Any two runs compare the same way, such as before and after an upgrade.
+
+How to run tests safely against a shared online database: `whole-system-tests.md` in this folder.
+
 ## How it judges
 
 | Status | When |

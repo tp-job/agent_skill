@@ -31,7 +31,7 @@ A fuzz test asserts something true for **every** input.
 | Bounds | `0 <= discount(order) <= order.total` |
 
 ```ts
-// fast-check 4, Vitest
+// fast-check, Vitest
 import fc from "fast-check";
 test("price never negative, never above total", () => {
   fc.assert(fc.property(orderArb, (order) => {
@@ -53,8 +53,8 @@ def test_decode_never_crashes(data):
 ```
 
 ```bash
-# Schemathesis 3.x against a running API
-schemathesis run http://localhost:8000/openapi.json --checks all --hypothesis-max-examples 500
+# Schemathesis 4 against a running API (version 3 calls the last flag --hypothesis-max-examples)
+schemathesis run http://localhost:8000/openapi.json --checks all --max-examples 500
 ```
 
 ## Time box and stop rule
