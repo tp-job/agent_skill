@@ -60,12 +60,15 @@ play, and does not invalidate the prompt cache the way switching models does.
 | --- | --- | --- |
 | Stage 1–2, decomposition, Stage 6 rollback reasoning | `max` | One-shot decisions whose cost is multiplied by every later iteration |
 | **Verification and the ledger write** | `high` or above | A false pass is the one error nothing downstream catches |
-| Coding and agentic work generally | `xhigh` | The general-purpose setting for build work — sits between `high` and `max` |
-| Routine loop iteration on a well-specified sub-task | `high`, dropping to `medium` | Decisions were made upstream; throughput is the point |
+| Coding and agentic work generally | the model's default (`medium` on Opus 5.6) | Raise it when a check shows the result falling short, not in advance |
+| Routine loop iteration on a well-specified sub-task | `medium`, dropping to `low` when the result is quick to check | Decisions were made upstream; throughput is the point |
 | Reading-heavy sub-agents (search, locate, summarize) | `low` | Fewer, more consolidated tool calls and less preamble is what you want here |
 
 Lower effort buys terser output and fewer tool calls, not just a smaller bill — which is why a
 routine iteration often *reads better* at `medium` than at `max`.
+
+**Levels do not carry over between models.** The same level gives a different amount of thinking on
+Opus 5.6 than on Opus 5.5. After a model change, re-test the levels above on real tasks.
 
 **Thinking itself is adaptive on current models** — the model decides when and how deep, and a
 fixed thinking-token budget is a retired concept. If you are carrying a hard token ceiling
@@ -81,7 +84,7 @@ reach for a second model only when a whole class of work is genuinely cheaper so
 | Work | Tier | Because |
 | --- | --- | --- |
 | Stage 1–2: requirements, architecture, decomposition | **Deepest tier available**, at `max` | One-shot decisions whose cost compounds across every later iteration |
-| Loop: implementation, search, status reports, bookkeeping | **Default tier**, `high`→`medium` | High iteration count, well-specified steps, decisions made upstream |
+| Loop: implementation, search, status reports, bookkeeping | **Default tier**, `medium`→`low` | High iteration count, well-specified steps, decisions made upstream |
 | **Loop: verification and the ledger write** | **Default tier or better**, never below `high` | A false pass propagates silently and corrupts every decision built on it. This is the single error the whole workflow exists to prevent — do not economize here |
 | Debugging something the loop has failed twice | **Deepest tier**, at `max` | Two failures means the problem isn't throughput |
 | Stage 6: rollback and blast-radius reasoning | **Deepest tier**, at `max` | Irreversibility |
@@ -94,23 +97,22 @@ The asymmetry is the point: implementing a feature wrong is caught by verificati
 Written per the premise rule: a lineup is a fact about a date, so it is recorded with what ends it.
 
 ```
-D-models — Claude Opus 5 is the default tier; Claude Fable 5 the deepest;
-           Claude Sonnet 5 the throughput tier; Claude Haiku 4.5 the cheapest.
-  Premise: this is the lineup as of August 2026.
+D-models — Claude Opus 5.6 is the default tier; Claude Fable 5.2 the deepest;
+           Claude Sonnet 5.6 the throughput tier; Claude Haiku 5.5 the cheapest.
+  Premise: this is the lineup as of December 2026.
   Expires if: a new model ships, or a price changes the ordering.
 ```
 
 | Tier | Model | ID | Note |
 | --- | --- | --- | --- |
-| Deepest | Claude Fable 5 | `claude-fable-5` | Most capable; thinking always on. Single turns on hard tasks can run many minutes — plan for that rather than treating it as a hang |
-| Default | Claude Opus 5 | `claude-opus-5` | Thinking on by default. The right base for almost every seat in this workflow |
-| Throughput | Claude Sonnet 5 | `claude-sonnet-5` | When a whole class of loop work is well-specified and high-volume |
-| Cheapest | Claude Haiku 4.5 | `claude-haiku-4-5` | Reading-heavy sub-agents; 200K context, unlike the 1M above it |
+| Deepest | Claude Fable 5.2 | `claude-fable-5-2` | For leading many agents or days of unattended work, or when Opus 5.6 at higher effort still falls short. Default effort `high`. Single turns on hard tasks can run many minutes — plan for that rather than treating it as a hang |
+| Default | Claude Opus 5.6 | `claude-opus-5-6` | Default effort `medium`. The right base for almost every seat in this workflow |
+| Throughput | Claude Sonnet 5.6 | `claude-sonnet-5-6` | When a whole class of loop work is well-specified and high-volume |
+| Cheapest | Claude Haiku 5.5 | `claude-haiku-5-5` | Reading-heavy sub-agents; 1M context, the same as the three above |
 
-**Do not infer the ordering from the names.** Fable 5 costs more per token than Opus 5 and is
-the *deeper*, not the faster, choice — an earlier version of this file had it backwards and named
-Fable 5 as the cheap throughput base for the loop, which would have put the most expensive model
-on the most repetitive work and a shallower one on verification. If a model string here looks
+**Do not infer the ordering from the names.** Fable 5.2 costs twice as much per token as Opus
+5.6 and is the *deeper*, not the faster, choice. Using it as the throughput base for the loop puts
+the most expensive model on the most repetitive work. If a model string here looks
 unfamiliar, that means the lineup moved past this snapshot, not that the string is wrong.
 
 **When the premise expires, re-read the table above it, not this one.** The tier assignments —
@@ -144,6 +146,7 @@ A sub-agent starts cold. Give it the goal, the acceptance criteria **verbatim**,
 ### Delegation safety
 
 - Every delegated task gets an explicit **file allowlist**.
+- Tell a reviewing agent how many rounds it gets, such as two at most.
 - Never run two delegated tasks whose allowlists intersect — a corrupted tree from concurrent writes is one neither agent can diagnose.
 - **Commit before delegating anything that writes**, so the pre-delegation state is recoverable.
 

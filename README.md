@@ -38,7 +38,7 @@ Claude Code loads a skill from `<skills-dir>/<name>/SKILL.md`, one level deep. P
 
 Active skills are then namespaced, e.g. `agent-skill:promethean-parthenon`. Update later with `/plugin marketplace update tp-job-skills`.
 
-**2. Clone and link.** Keeps a normal git checkout you can `git pull`; each skill is linked into `~/.claude/skills/` without touching skills already there.
+**2. Clone and link.** Keeps a normal git checkout you can `git pull`; each skill is linked into `~/.claude/skills/`, and the agents into `~/.claude/agents/agent-skill/`, without touching anything already there.
 
 ```bash
 git clone https://github.com/tp-job/agent_skill.git ~/.claude/agent-skill
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File $HOME\.claude\agent-skill\scripts\insta
 
 Pass a path to install into one project instead: `sh scripts/install.sh ./.claude/skills` or `install.ps1 .\.claude\skills`.
 
-**3. Clone straight into a skills folder.** Only works when that folder does not exist yet:
+**3. Clone straight into a skills folder.** Skills only, no agents, and only when that folder does not exist yet:
 
 ```bash
 git clone https://github.com/tp-job/agent_skill.git .claude/skills
@@ -137,3 +137,14 @@ git clone https://github.com/tp-job/agent_skill.git .claude/skills
 | [drawio-diagrams](knowledge/drawio-diagrams/SKILL.md) | Draws flowcharts and diagrams as editable draw.io files for readers who do not know the subject: IBM Plex Sans Thai at 16px or larger, 2px solid square-cornered lines, black and white only with one #EEF0F8 focus colour, every rectangle a… |
 | [knowledge-base](knowledge/knowledge-base/SKILL.md) | Software engineering knowledge base covering architecture patterns, component-based design, security fundamentals, software design principles, and use case + microservices design. Use when answering architecture, design pattern, system design, security, or use-case modeling questions. |
 | [obsidian-vault](knowledge/obsidian-vault/SKILL.md) | Turn an Obsidian vault into a persistent, self-organizing knowledge base that Claude Code reads from and writes to across sessions — second brain / PKM setup, ingesting documents, URLs and transcripts into linked notes, querying past notes, and running project wikis. |
+
+## Agents — workers for large code jobs
+
+*Subagents, each with its own context. Claude picks one from its description, or ask for it by name, e.g. "use the code-reader agent".*
+
+| Agent | What it does |
+| --- | --- |
+| [bug-hunter](agents/bug-hunter.md) | Finds the cause of a bug in tp-job's projects (React, Fastify or Express, Prisma, Supabase, Flutter, Windows), checking first the traps that already cost hours here, then fixes it and compares before with after. Use for "หาสาเหตุ", "แก้แล้วยังเหมือนเดิม", "เกิด error", "ทำไมช้า", a tester's bug report, or "find bug and error". Not for a one-line typo, refactoring, or a security audit. |
+| [code-reader](agents/code-reader.md) | Read-only. Reads one of tp-job's projects (CMAS, ApexOps, VAYA, nevinas) or a new one, and says what really works, what is unfinished, which layer breaks the rules, and where docs or the prototype disagree with the code. Use for "อ่านโค้ดให้หน่อย", "ระบบทำอะไรได้บ้าง ทำอะไรไม่ได้", "เหลืออะไรบ้าง", "ตรงกับโค้ดไหม", "check logic client to backend". Not for one or two files, or for fixing anything. |
+| [code-refactorer](agents/code-refactorer.md) | Refactors tp-job's projects to their own rules with behaviour unchanged: CMAS's four class layers and one-file-one-job, ApexOps's Result/domain/repository split, large React files. Pins behaviour with a test on the old code first. Use for "refactor code", "clean code", "ทำเป็น oop", "แยกไฟล์", "โค้ดซ้ำซ้อน". Not for fixing bugs, UI redesign, docs clean-up, or a one-function edit. |
+| [unit-tester](agents/unit-tester.md) | Writes and runs unit tests in tp-job's projects with their own setup (Vitest in CMAS and ApexOps, flutter test in VAYA), on the cases that broke before: empty score against 0, Bangkok dates, Thai text, Excel rows, access to someone else's course. Use for "เขียน unit test", "ทดสอบให้หน่อย", "check unit test and CI", "เพิ่ม coverage". Not for test plans, thesis test chapters, E2E, speed tests, or fixing the bugs found. |

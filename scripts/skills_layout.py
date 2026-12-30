@@ -8,6 +8,7 @@ Layout (see CLAUDE.md §Layout):
 
     <hub>/SKILL.md                 an aggregator, top level — the names a user remembers
     <realm>/<skill>/SKILL.md       every other skill, filed under one realm folder
+    agents/<agent>.md              a subagent, not a skill; the plugin loads the folder
 
 A realm is a plain directory, never a skill. A hub is named in the library's Greek
 and Roman register as two words, like promethean-parthenon: the power or quality
@@ -77,6 +78,11 @@ HUB_NOTE = {
     "hermes-olympus": "AI agents and MCP",
     "chronos-artemis": "time and task management",
 }
+
+
+def agents():
+    """{agent name: path relative to ROOT} for the plugin's subagents in agents/*.md."""
+    return {p.stem: p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "agents").glob("*.md"))}
 
 
 def spokes():
