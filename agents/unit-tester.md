@@ -40,8 +40,9 @@ Check the commands in `package.json` first; they change.
 | Excel | Thai names, long text, a score above the maximum, the same save imported twice, a file moved or deleted |
 | Access | another instructor's course gives 404, the same body as a missing one. ADMIN reads every course but does no teaching work |
 | Session | two refreshes at once; a network error must not sign the user out |
-| Saving | two people saving the same thing at the same moment |
+| Saving | two people saving the same thing at the same moment. `Promise.all` alone proves nothing: queue the requests behind a lock, as in `concurrent-writes.db.test.ts` |
 | API error | every route answers in one shape; 503 when the database cannot be reached |
+| New CMAS route | add its sample to `app/server/src/test/route-table.ts`: the body, error-shape and outage tests then cover it. `route-table.test.ts` fails until you do |
 | VAYA budget | the total includes the 10% reserve; over only because of the reserve has its own message; a province with no hotel data is never 0 baht |
 
 Take expected numbers from the SRS or a worksheet done by hand, never from the code's own output. If the rule is not decided, do not invent it: write the question in the report.

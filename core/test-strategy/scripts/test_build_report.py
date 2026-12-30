@@ -85,6 +85,52 @@ class ReportTest(unittest.TestCase):
         for row in ({'id': 'A11'}, {'id': 'A01', 'status': 'ok'}):
             self.assertEqual(self.run_report(self.owasp([row]))[0], 2)
 
+    def compare(self, here, there, label='Local'):
+        """The page of `here` (online) set beside `there` (the local run)."""
+        self.put('local.json', {'label': label, 'suites': there})
+        out = self.base / 'out.html'
+        config = {'lang': 'en', 'required': [], 'label': 'Online', 'compare': 'local.json', 'suites': here}
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = br.build(config, self.base, out)
+        page = out.read_text(encoding='utf-8')
+        return code, page.split('2. Online against')[1].split('</section>')[0]
+
+    def cases(self, name, **results):
+        rows = ''.join(f'<testcase classname="a" name="{k}">{"" if ok else "<failure>P1001 boom</failure>"}</testcase>'
+                       for k, ok in results.items())
+        return [{'type': 'e2e', 'results': [self.put(name, f'<testsuite>{rows}</testsuite>')]}]
+
+    def test_compare_says_where_to_look(self):
+        code, part = self.compare(self.cases('on.xml', signin=False, save=False, fine=True, extra=False, ok=True),
+                                  self.cases('off.xml', signin=True, save=False, fine=False, ok=True))
+        self.assertEqual(code, 1)
+        look = {row.split('<')[0].split('› ')[1]: row for row in part.split('<tr><td>')[1:]}
+        self.assertIn('Fails only in Online', look['signin'])
+        self.assertIn('P1001 boom', look['signin'])
+        self.assertIn('Fails in both', look['save'])
+        self.assertIn('Fails only in Local', look['fine'])
+        self.assertIn('no Local result', look['extra'])
+        self.assertNotIn('ok', look)
+        self.assertIn('4 items compared', part)
+
+    def test_compare_never_changes_the_verdict(self):
+        self.assertEqual(self.compare(self.cases('on.xml', a=True), self.cases('off.xml', a=False))[0], 0)
+        code, part = self.compare(self.cases('on.xml', a=True), [{'type': 'e2e', 'results': ['gone.xml']}])
+        self.assertEqual(code, 0)
+        self.assertIn('0 items compared', part)
+        with self.assertRaises(SystemExit):
+            br.build({'lang': 'en', 'compare': 'gone.json', 'suites': []}, self.base, self.base / 'x.html')
+
+    def test_compare_measurements(self):
+        def speed(name, value):
+            return [{'type': 'performance', 'metrics': self.put(name, [
+                {'name': 'list p95', 'value': value, 'limit': 500, 'unit': 'ms'}])}]
+        code, part = self.compare(speed('on.json', 900), speed('off.json', 300))
+        self.assertEqual(code, 1)
+        self.assertIn('3.0 times', part)
+        self.assertIn('Fails only in Online', part)
+        self.assertIn('—', self.compare(speed('on.json', 100), speed('off.json', 0))[1])
+
     def test_metrics(self):
         def run(row):
             return self.run_report({'type': 'load', 'metrics': self.put('m.json', [row])})[0]

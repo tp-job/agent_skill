@@ -37,21 +37,23 @@ Test the running app through its public surface only.
 - A load baseline on the hottest endpoint (k6, Locust, or autocannon): record p50/p95 and error rate, compare with the plan.
 - A security pass: auth on every route, IDOR (user A reading user B's record), input validation at the edge.
 
+Tests that loop over every route or page, two people saving at once, a database that goes away, and local against online: [whole-system-tests](whole-system-tests.md).
+
 ## Acceptance — black box, human and AI
 
 Test the requirement, not the implementation. Each acceptance criterion gets a verdict and evidence. How the AI side works and what stays with the human: [ai-acceptance-testing](ai-acceptance-testing.md).
 
-## Tools by stack (versions as of 2026)
+## Tools by stack
 
 | Stack | Unit | Integration | System / e2e | Property / fuzz |
 | --- | --- | --- | --- | --- |
-| TypeScript / Node 20+ | Vitest 3, Jest 29 | Vitest + Testcontainers, Supertest | Playwright 1.5x | fast-check 4 |
-| Python 3.11+ | pytest 8 | pytest + Testcontainers | Playwright, httpx | Hypothesis, Atheris |
-| Java 21 / Kotlin | JUnit 5 | Testcontainers, Spring Boot Test | REST Assured, Playwright | jqwik, Jazzer |
-| Go 1.22+ | `testing` | Testcontainers-go | `net/http/httptest`, Playwright | native `go test -fuzz` |
+| TypeScript / Node | Vitest, Jest | Vitest + Testcontainers, Supertest | Playwright | fast-check |
+| Python | pytest | pytest + Testcontainers | Playwright, httpx | Hypothesis, Atheris |
+| Java / Kotlin | JUnit | Testcontainers, Spring Boot Test | REST Assured, Playwright | jqwik, Jazzer |
+| Go | `testing` | Testcontainers-go | `net/http/httptest`, Playwright | native `go test -fuzz` |
 | Rust | `cargo test` | Testcontainers-rs | reqwest | proptest, cargo-fuzz |
 
-Prefer what the repository already uses. Adding a second test runner to fit this table is worse than using the one there.
+Prefer what the repository already uses, at the version in its lockfile; check that version's docs for flags. Adding a second test runner to fit this table is worse than using the one there.
 
 ## Ordering exceptions
 

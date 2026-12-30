@@ -7,7 +7,8 @@
 
 Reads JUnit XML, Jest/Vitest JSON and Playwright JSON for test cases, and a small
 metrics JSON for performance, load and security. Judges coverage against `coverage_min`
-and always lists all ten OWASP Top 10:2025 categories. Runs no tests.
+and always lists all ten OWASP Top 10:2025 categories. `compare` names a second config whose
+results (such as the local run) are set beside these (such as online). Runs no tests.
 Exit code: 0 pass, 1 fail, 2 inconclusive (a required or declared suite has no result).
 """
 import argparse
@@ -48,6 +49,13 @@ TEXT = {
         NONE: '– ไม่มีผล', OPEN: '○ ไม่มีเกณฑ์', NA: 'ไม่เกี่ยวข้อง',
         'standard': 'มาตรฐาน', 'category': 'หมวด', 'check': 'สิ่งที่ตรวจ', 'proof': 'หลักฐาน / เหตุผล',
         'notchecked': 'ยังไม่ได้ตรวจ', 'noproof': 'ไม่ได้ระบุหลักฐาน', 'inconclusive': 'ยังสรุปไม่ได้',
+        'compare': 'เทียบ {a} กับ {b}', 'this': 'รอบนี้', 'base': 'รอบที่เทียบ', 'look': 'ควรดูที่ไหน',
+        'reason': 'ข้อความที่พบ', 'times': 'เท่า', 'both': 'เสียทั้งสองที่: น่าจะเป็นโค้ดหรือเกณฑ์',
+        'onlythis': 'เสียเฉพาะ {a}: น่าจะเป็นฐานข้อมูล เครือข่าย การตั้งค่า หรือรุ่นที่ไม่ตรงกัน',
+        'onlybase': 'เสียเฉพาะ {b}: ดูเครื่องหรือข้อมูลของรอบนั้น', 'nobase': 'ไม่มีผล {b} ให้เทียบ',
+        'nothis': 'ไม่มีผล {a} ให้เทียบ',
+        'compared': 'เทียบได้ {n} รายการ · มีเฉพาะ {a} {x} · มีเฉพาะ {b} {y}',
+        'nofail': 'ไม่มีรายการที่เสียในทั้งสองรอบ', 'speed': 'ค่าที่วัดได้ทั้งสองที่',
         'chart': 'ผลการทดสอบแยกตามชุด', 'unit': 'Unit test', 'integration': 'Integration test',
         'e2e': 'E2E test', 'performance': 'Performance test', 'load': 'Load test', 'security': 'Security test',
     },
@@ -63,7 +71,15 @@ TEXT = {
         'nosuite': 'no suite declared', PASS: '✓ Pass', FAIL: '✕ Fail', NONE: '– No result',
         OPEN: '○ No criterion', NA: 'Not applicable', 'standard': 'Standard', 'category': 'Category',
         'check': 'Checked', 'proof': 'Evidence / reason', 'notchecked': 'not checked',
-        'noproof': 'no evidence given', 'inconclusive': 'Inconclusive', 'chart': 'Results by suite', 'unit': 'Unit test',
+        'noproof': 'no evidence given', 'inconclusive': 'Inconclusive',
+        'compare': '{a} against {b}', 'this': 'this run', 'base': 'baseline', 'look': 'Where to look',
+        'reason': 'Message', 'times': 'times', 'both': 'Fails in both: likely the code or the criterion',
+        'onlythis': 'Fails only in {a}: likely the database, network, settings or a different version',
+        'onlybase': 'Fails only in {b}: look at that machine or its data', 'nobase': 'no {b} result to compare',
+        'nothis': 'no {a} result to compare',
+        'compared': '{n} items compared · only in {a}: {x} · only in {b}: {y}',
+        'nofail': 'Nothing failed in either run', 'speed': 'Measured in both',
+        'chart': 'Results by suite', 'unit': 'Unit test',
         'integration': 'Integration test', 'e2e': 'E2E test', 'performance': 'Performance test',
         'load': 'Load test', 'security': 'Security test',
     },
@@ -298,6 +314,62 @@ def result_text(suite, t):
     return ' · '.join(parts) or '—'
 
 
+# ── one run beside another ──────────────────────────────────────
+
+def comparable(suites):
+    """{(type, suite, item): result} · of two rows with one name, the worse is kept"""
+    found = {}
+    for s in suites:
+        rows = [(c['group'] + ' › ' + c['name'].replace(' (flaky)', ''),
+                 {'passed': PASS, 'failed': FAIL}.get(c['status'], NONE), c['error'], None) for c in s['cases']]
+        rows += [(m['name'], judge_metric(m), '', m) for m in s['metrics']]
+        for name, status, error, metric in rows:
+            key = (s['type'], s['name'], name)
+            if key not in found or worst({status, found[key]['status']}) != found[key]['status']:
+                found[key] = {'status': status, 'error': error, 'metric': metric}
+    return found
+
+
+def compare_section(number, suites, other, names, t):
+    mine, base = comparable(suites), comparable(other)
+    shared = [k for k in mine if k in base]
+    text = {k: t[k].format(**names) for k in ('compare', 'both', 'onlythis', 'onlybase', 'nobase', 'nothis')}
+    body = (f'<section><h2>{number}. {esc(text["compare"])}</h2><p>'
+            + esc(t['compared'].format(n=len(shared), x=len(mine) - len(shared), y=len(base) - len(shared), **names))
+            + '</p>')
+    rows = []
+    for key in [*mine, *(k for k in base if k not in mine)]:
+        a, b = (side[key]['status'] if key in side else NONE for side in (mine, base))
+        if FAIL not in (a, b):
+            continue
+        look = ('both' if a == b else 'nobase' if b in (NONE, OPEN) else 'nothis' if a in (NONE, OPEN)
+                else 'onlythis' if a == FAIL else 'onlybase')
+        found = (mine if a == FAIL else base)[key]
+        lines = [x.strip() for x in found['error'].splitlines() if x.strip()]
+        metric = found['metric']
+        reason = lines[0][:220] if lines else (
+            f'{metric["value"]:,} {metric.get("unit", "")} (limit {metric.get("op", "<=")} {metric["limit"]:,})'
+            if metric else '—')
+        rows.append((('both', 'onlythis', 'nobase', 'onlybase', 'nothis').index(look),
+                     [f'{esc(key[2])}<br>{esc(key[1])}', badge(a, t), badge(b, t), esc(text[look]), esc(reason)]))
+    body += table([t['item'], names['a'], names['b'], t['look'], t['reason']],
+                  [r for _, r in sorted(rows, key=lambda r: r[0])]) if rows else f'<p>{esc(t["nofail"])}</p>'
+
+    def with_unit(m, key='value'):
+        return esc(f'{m[key]:,} {m.get("unit", "")}'.strip())
+    speed = []
+    for key in shared:
+        a, b = mine[key]['metric'], base[key]['metric']
+        if a and b and a.get('value') is not None and b.get('value') is not None:
+            speed.append([esc(key[2]), with_unit(b), with_unit(a),
+                          f'{a["value"] / b["value"]:.1f} {esc(t["times"])}' if b['value'] else '—',
+                          '—' if a.get('limit') is None else f'{esc(a.get("op", "<="))} {with_unit(a, "limit")}'])
+    if speed:
+        body += f'<h3>{esc(t["speed"])}</h3>' + table(
+            [t['item'], names['b'], names['a'], f'{names["a"]} / {names["b"]}', t['limit']], speed)
+    return body + '</section>'
+
+
 # ── page ────────────────────────────────────────────────────────
 
 def donut(slices, caption):
@@ -402,6 +474,14 @@ def build(config, base, out):
         if spec['type'] not in TYPES:
             sys.exit(f'unknown suite type "{spec["type"]}" (use one of: {", ".join(TYPES)})')
     suites = [load_suite(spec, base, t) for spec in config['suites']]
+    other = names = None
+    if config.get('compare'):
+        path = (base / config['compare']).resolve()
+        if not path.exists():
+            sys.exit(f'compare: {path} not found')
+        against = json.loads(path.read_text(encoding='utf-8-sig'))
+        other = [load_suite(spec, path.parent, t) for spec in against['suites']]
+        names = {'a': config.get('label') or t['this'], 'b': against.get('label') or t['base']}
     declared = {s['type'] for s in suites}
     for kind in config.get('required', ['unit', 'integration', 'e2e']):
         if kind not in declared:
@@ -434,10 +514,14 @@ def build(config, base, out):
                + table([t['kinds'], t['suite'], t['result'], t['status']],
                        [[esc(t[s['type']]), esc(s['name']), esc(result_text(s, t)), badge(s['status'], t)]
                         for s in suites]) + '</section>')
-    body = ''.join(suite_section(n, s, t) for n, s in enumerate(suites, 2))
+    first = 2
+    body = ''
+    if other is not None:
+        body, first = compare_section(2, suites, other, names, t), 3
+    body += ''.join(suite_section(n, s, t) for n, s in enumerate(suites, first))
     evidence = [[esc(f.relative_to(base) if f.is_relative_to(base) else f),
-                 f'{datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d %H:%M}'] for s in suites for f in s['files']]
-    body += (f'<section><h2>{len(suites) + 2}. {esc(t["evidence"])}</h2>'
+                 f'{datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d %H:%M}'] for s in [*suites, *(other or [])] for f in s['files']]
+    body += (f'<section><h2>{len(suites) + first}. {esc(t["evidence"])}</h2>'
              + table([t['file'], t['written']], evidence) + '</section>')
 
     out.parent.mkdir(parents=True, exist_ok=True)
