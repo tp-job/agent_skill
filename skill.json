@@ -1,9 +1,9 @@
 {
   "$schema": "https://json.schemastore.org/skill-index.json",
   "version": "1.1.0",
-  "generated": "2026-12-30",
+  "generated": "2027-01-01",
   "root": "agent-skill",
-  "count": 38,
+  "count": 39,
   "skills": [
     {
       "name": "athena-erechtheion",
@@ -214,6 +214,12 @@
       "path": "web/deploy-to-vercel/SKILL.md",
       "description": "Deploy applications and websites to Vercel. Use for requests like 'deploy my app', 'push this live', 'give me the link', or 'create a preview deployment'.",
       "content": "Gathers project state (framework, git status, existing Vercel link), chooses a deploy method (CLI, git push, or dashboard), handles agent-specific constraints, reports the resulting deployment URL, and includes a troubleshooting section for common build and linking failures."
+    },
+    {
+      "name": "git-branching",
+      "path": "web/git-branching/SKILL.md",
+      "description": "Manages Git branches by the repository's own flow: main, develop, feat, fix, release, hotfix.",
+      "content": ""
     },
     {
       "name": "lighthouse",
