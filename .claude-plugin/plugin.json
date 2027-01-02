@@ -18,6 +18,7 @@
     "./web/deploy-to-vercel",
     "./knowledge/drawio-diagrams",
     "./stack/flutter",
+    "./web/git-branching",
     "./hermes-olympus",
     "./stack/java-api-performance",
     "./knowledge/knowledge-base",
